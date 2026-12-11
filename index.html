@@ -57,6 +57,8 @@ h1{margin:0;font-size:clamp(34px,5vw,52px);line-height:1.05;font-weight:800}
 .bubble{background:#fff;border:3px solid #7A5AF8;border-radius:8px 28px 28px 28px;padding:14px 22px;font-size:26px;font-weight:700;line-height:1.2}
 .listen{width:220px;height:220px;border-radius:999px;border:0;background:#2F6FED;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:24px;font-weight:800}
 .end{display:flex;flex-direction:column;align-items:center;text-align:center;gap:18px;padding-top:20px}
+.toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;background:#1B2A4A;color:#fff;border-radius:16px;padding:14px 16px;font-size:16px;line-height:1.35;z-index:10;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.toast button{margin-left:8px;border:0;border-radius:99px;background:#FF8A3D;color:#1B2A4A;font-weight:800;padding:6px 16px;min-height:36px}
 @keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 .shake{animation:shake .25s 2}
 button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -194,13 +196,39 @@ var PER_ROUND=8;
 var st={screen:'start',unit:null,qs:[],i:0,wrongs:[],solved:false,score:0};
 function shuffle(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t}return a}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
-function speak(t){try{var s=window.speechSynthesis;if(!s||!t)return;s.cancel();var u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.8;s.speak(u)}catch(e){}}
+// Speech: works around Android Chrome quirks (cancel() right before speak() drops the sentence,
+// voices load late, and phones set to another language need an English voice picked by hand).
+var TTS={voice:null,last:null,warned:false};
+function pickVoice(){
+  var s=window.speechSynthesis;if(!s)return;var vs=s.getVoices()||[];
+  var en=vs.filter(function(v){return /^en[-_]/i.test(v.lang)||/^en$/i.test(v.lang)});
+  TTS.voice=en.filter(function(v){return /en[-_]US/i.test(v.lang)&&v.localService})[0]||en.filter(function(v){return /en[-_]US/i.test(v.lang)})[0]||en.filter(function(v){return /en[-_]GB/i.test(v.lang)})[0]||en[0]||null;
+}
+if(window.speechSynthesis){pickVoice();if('onvoiceschanged' in window.speechSynthesis)window.speechSynthesis.onvoiceschanged=pickVoice;}
+function soundHelp(){
+  if(TTS.warned)return;TTS.warned=true;
+  var d=document.createElement('div');d.className='toast';
+  d.innerHTML='<b>No sound?</b> Turn up the media volume. On Android, open Settings → Text-to-speech and choose <b>Speech Services by Google</b> with English installed. <button aria-label="Close">OK</button>';
+  d.querySelector('button').onclick=function(){d.remove()};document.body.appendChild(d);
+}
+function speak(t){
+  try{
+    var s=window.speechSynthesis;if(!t)return;if(!s){soundHelp();return}
+    if(!TTS.voice)pickVoice();
+    var u=new SpeechSynthesisUtterance(t);u.lang=TTS.voice?TTS.voice.lang:'en-US';if(TTS.voice)u.voice=TTS.voice;u.rate=.85;u.pitch=1;u.volume=1;
+    u.onerror=function(e){if(e&&e.error!=='interrupted'&&e.error!=='canceled')soundHelp()};
+    TTS.last=u; // keep a reference so the browser doesn't drop it
+    if(s.speaking||s.pending){s.cancel();setTimeout(function(){s.resume();s.speak(u)},120)}
+    else{s.resume();s.speak(u)}
+    setTimeout(function(){if(!TTS.voice&&!(s.getVoices()||[]).length)soundHelp()},1500);
+  }catch(e){soundHelp()}
+}
 function begin(u){
   var pool=u.id===0?BANK[1].concat(BANK[2],BANK[3],BANK[4],BANK[5],BANK[6]):BANK[u.id];
   st={screen:'play',unit:u,qs:shuffle(pool).slice(0,PER_ROUND).map(function(q){return Object.assign({},q,{opts:shuffle(q.opts)})}),i:0,wrongs:[],solved:false,score:0};
   render();autoSay();
 }
-function autoSay(){var q=st.qs[st.i];if(q&&q.pic==='listen')setTimeout(function(){speak(q.say)},250)}
+function autoSay(){var q=st.qs[st.i];if(q&&q.pic==='listen')speak(q.say)}
 function pick(o,el){
   var q=st.qs[st.i];if(st.solved||st.wrongs.indexOf(o)>=0)return;
   if(o===q.a){st.solved=true;if(!st.wrongs.length)st.score++;speak(q.pic==='word'?q.say:o);render()}
